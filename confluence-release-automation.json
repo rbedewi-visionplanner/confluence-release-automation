@@ -1,0 +1,405 @@
+{
+  "name": "Confluence Release Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Check Every 5 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "resource": "page",
+        "operation": "get",
+        "spaceKey": "={{ $json.spaceKey }}",
+        "pageId": "={{ $json.releasePageId }}",
+        "returnAll": true,
+        "additionalFields": {
+          "expand": ["body.storage", "version", "metadata.labels"]
+        }
+      },
+      "id": "get-confluence-page",
+      "name": "Get Release Readiness Report",
+      "type": "n8n-nodes-base.confluence",
+      "typeVersion": 1,
+      "position": [450, 300],
+      "credentials": {
+        "confluenceOAuth2Api": {
+          "id": "1",
+          "name": "Confluence OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.body.storage.value }}",
+              "operation": "contains",
+              "value2": "APPROVED"
+            },
+            {
+              "value1": "={{ $json.metadata.labels.results }}",
+              "operation": "contains",
+              "value2": "release-approved"
+            }
+          ],
+          "boolean": []
+        },
+        "combineOperation": "any"
+      },
+      "id": "check-approval",
+      "name": "Check if Approved",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Extract release information from Confluence page\nconst pageContent = $input.first().json.body.storage.value;\nconst pageTitle = $input.first().json.title;\nconst version = $input.first().json.version.number;\n\n// Parse release details using regex patterns\nconst versionMatch = pageContent.match(/Release Version[:\\s]+([\\d.]+)/i);\nconst environmentMatch = pageContent.match(/Environment[:\\s]+(\\w+)/i);\nconst applicationsMatch = pageContent.match(/Applications[:\\s]+([^<]+)/i);\n\n// Extract approver information\nconst approverMatch = pageContent.match(/Approved by[:\\s]+([^<]+)/i);\nconst approvalDateMatch = pageContent.match(/Approval Date[:\\s]+([^<]+)/i);\n\nconst releaseData = {\n  releaseVersion: versionMatch ? versionMatch[1] : 'unknown',\n  environment: environmentMatch ? environmentMatch[1].toLowerCase() : 'production',\n  applications: applicationsMatch ? applicationsMatch[1].trim().split(',').map(a => a.trim()) : [],\n  approver: approverMatch ? approverMatch[1].trim() : 'unknown',\n  approvalDate: approvalDateMatch ? approvalDateMatch[1].trim() : new Date().toISOString(),\n  confluencePageId: $input.first().json.id,\n  confluencePageTitle: pageTitle,\n  confluencePageVersion: version,\n  timestamp: new Date().toISOString()\n};\n\nreturn { json: releaseData };"
+      },
+      "id": "parse-release-info",
+      "name": "Parse Release Information",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [850, 200]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.releaseVersion }}",
+              "operation": "isNotEmpty"
+            },
+            {
+              "value1": "={{ $json.environment }}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "id": "validate-release-data",
+      "name": "Validate Release Data",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1050, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.RELEASE_API_ENDPOINT }}/deploy",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "version",
+              "value": "={{ $json.releaseVersion }}"
+            },
+            {
+              "name": "environment",
+              "value": "={{ $json.environment }}"
+            },
+            {
+              "name": "applications",
+              "value": "={{ $json.applications }}"
+            },
+            {
+              "name": "approver",
+              "value": "={{ $json.approver }}"
+            },
+            {
+              "name": "confluencePageId",
+              "value": "={{ $json.confluencePageId }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "trigger-deployment",
+      "name": "Trigger Deployment API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1250, 100],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "2",
+          "name": "Deployment API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "command": "={{ $env.RELEASE_SCRIPT_PATH }}/deploy.sh",
+        "arguments": "={{ $json.releaseVersion }} {{ $json.environment }}"
+      },
+      "id": "execute-release-script",
+      "name": "Execute Release Script",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [1250, 200]
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "resource": "page",
+        "operation": "update",
+        "pageId": "={{ $json.confluencePageId }}",
+        "updateFields": {
+          "title": "={{ $json.confluencePageTitle + ' - DEPLOYED' }}",
+          "bodyFormat": "storage",
+          "bodyValue": "={{ $json.body.storage.value.replace('APPROVED', 'DEPLOYED - Release completed at ' + new Date().toISOString()) }}"
+        }
+      },
+      "id": "update-confluence-deployed",
+      "name": "Update Confluence - Deployed",
+      "type": "n8n-nodes-base.confluence",
+      "typeVersion": 1,
+      "position": [1450, 150],
+      "credentials": {
+        "confluenceOAuth2Api": {
+          "id": "1",
+          "name": "Confluence OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "channel": "={{ $env.SLACK_RELEASE_CHANNEL }}",
+        "text": "=🚀 **Release Deployed Successfully!**\\n\\n*Version:* {{ $json.releaseVersion }}\\n*Environment:* {{ $json.environment }}\\n*Approver:* {{ $json.approver }}\\n*Deployment Time:* {{ new Date().toISOString() }}\\n*Confluence Page:* {{ $env.CONFLUENCE_BASE_URL }}/pages/{{ $json.confluencePageId }}",
+        "otherOptions": {}
+      },
+      "id": "notify-slack-success",
+      "name": "Notify Slack - Success",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [1650, 150],
+      "credentials": {
+        "slackApi": {
+          "id": "3",
+          "name": "Slack API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "// Log error details\nconst error = $input.first().json.error || 'Unknown error';\nconst releaseData = $input.first().json;\n\nconsole.error('Deployment failed:', error);\nconsole.error('Release data:', releaseData);\n\nreturn {\n  json: {\n    error: error,\n    releaseData: releaseData,\n    timestamp: new Date().toISOString()\n  }\n};"
+      },
+      "id": "log-error",
+      "name": "Log Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1450, 350]
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "resource": "page",
+        "operation": "update",
+        "pageId": "={{ $json.releaseData.confluencePageId }}",
+        "updateFields": {
+          "bodyFormat": "storage",
+          "bodyValue": "={{ $json.releaseData.body.storage.value + '\\n\\n<ac:structured-macro ac:name=\"warning\"><ac:rich-text-body><p>Deployment FAILED at ' + new Date().toISOString() + '</p><p>Error: ' + $json.error + '</p></ac:rich-text-body></ac:structured-macro>' }}"
+        }
+      },
+      "id": "update-confluence-failed",
+      "name": "Update Confluence - Failed",
+      "type": "n8n-nodes-base.confluence",
+      "typeVersion": 1,
+      "position": [1650, 350],
+      "credentials": {
+        "confluenceOAuth2Api": {
+          "id": "1",
+          "name": "Confluence OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "channel": "={{ $env.SLACK_RELEASE_CHANNEL }}",
+        "text": "=❌ **Release Deployment Failed!**\\n\\n*Error:* {{ $json.error }}\\n*Version:* {{ $json.releaseData.releaseVersion }}\\n*Environment:* {{ $json.releaseData.environment }}\\n*Time:* {{ new Date().toISOString() }}\\n*Confluence Page:* {{ $env.CONFLUENCE_BASE_URL }}/pages/{{ $json.releaseData.confluencePageId }}",
+        "otherOptions": {}
+      },
+      "id": "notify-slack-failure",
+      "name": "Notify Slack - Failure",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [1850, 350],
+      "credentials": {
+        "slackApi": {
+          "id": "3",
+          "name": "Slack API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "No approval found yet. Waiting for next check cycle.",
+        "height": 80,
+        "width": 150
+      },
+      "id": "sticky-note-waiting",
+      "name": "Sticky Note - Waiting",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [650, 450]
+    }
+  ],
+  "connections": {
+    "Check Every 5 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Get Release Readiness Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Release Readiness Report": {
+      "main": [
+        [
+          {
+            "node": "Check if Approved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check if Approved": {
+      "main": [
+        [
+          {
+            "node": "Parse Release Information",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Parse Release Information": {
+      "main": [
+        [
+          {
+            "node": "Validate Release Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Release Data": {
+      "main": [
+        [
+          {
+            "node": "Trigger Deployment API",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Execute Release Script",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Trigger Deployment API": {
+      "main": [
+        [
+          {
+            "node": "Update Confluence - Deployed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Release Script": {
+      "main": [
+        [
+          {
+            "node": "Update Confluence - Deployed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Confluence - Deployed": {
+      "main": [
+        [
+          {
+            "node": "Notify Slack - Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Error": {
+      "main": [
+        [
+          {
+            "node": "Update Confluence - Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Confluence - Failed": {
+      "main": [
+        [
+          {
+            "node": "Notify Slack - Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 1,
+  "updatedAt": "2025-11-18T00:00:00.000Z",
+  "versionId": "1"
+}

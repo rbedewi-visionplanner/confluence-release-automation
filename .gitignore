@@ -1,0 +1,30 @@
+# n8n Data
+n8n_data/
+postgres_data/
+
+# Deployment artifacts and logs
+scripts/logs/
+scripts/artifacts/
+*.log
+
+# Environment and secrets
+.env
+*.pem
+*.key
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Backup files
+*.backup
+*.bak
+backup-*.sql
