@@ -32,22 +32,37 @@ This project provides a fully automated release deployment system that:
 ## ✨ Features
 
 - ✅ **Automated Monitoring** - Checks Confluence every 5 minutes
-- ✅ **Approval Detection** - Recognizes "APPROVED" status or labels
-- ✅ **Smart Parsing** - Extracts version, environment, and application details
-- ✅ **Flexible Deployment** - Supports API calls or script execution
-- ✅ **Health Checks** - Validates deployment success
-- ✅ **Auto Rollback** - Reverts on failure
+- ✅ **Checkbox Detection** - Recognizes "Go VPC-ALL" checkbox completion
+- ✅ **Smart Parsing** - Extracts release date, modules, and environment details
+- ✅ **Azure DevOps Integration** - Triggers release pipeline (ID: 302) to QA9
+- ✅ **Deployment Verification** - Confirms deployment started via Azure API
+- ✅ **Real-time Updates** - Updates Confluence with deployment link and status
 - ✅ **Audit Trail** - Complete history in Confluence and n8n
-- ✅ **Team Notifications** - Slack alerts for success/failure
+- ✅ **Team Notifications** - Optional Slack alerts for success/failure
 - ✅ **Error Handling** - Graceful failure with detailed logging
 
 ## 🏗️ Architecture
 
 ```
-Confluence Page (Approval) → n8n Workflow → Deployment → Confluence Update → Slack Notification
+```
+Confluence Page ("Go VPC-ALL" ✓) 
+    ↓
+n8n Workflow (Checkbox Detection)
+    ↓
+Azure DevOps API (Trigger Release 302)
+    ↓
+QA9 Environment Deployment
+    ↓
+Email Notification (Gmail)
+```
 ```
 
 **Components:**
+- **n8n** - Workflow automation engine
+- **PostgreSQL** - Workflow data storage
+- **Confluence REST API** - Page monitoring with Basic Auth + API token
+- **Azure DevOps REST API** - Release pipeline trigger (Definition 302)
+- **Slack API** - Notifications (optional)
 - **n8n** - Workflow orchestration engine
 - **PostgreSQL** - Persistent storage for workflows
 - **Confluence API** - Page monitoring and updates

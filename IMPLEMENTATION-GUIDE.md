@@ -16,9 +16,10 @@ This project provides a fully automated release deployment system using n8n that
 
 1. **n8n Workflow Engine** - Orchestrates the automation
 2. **PostgreSQL Database** - Stores n8n workflow data and execution history
-3. **Confluence Integration** - Monitors release readiness pages via OAuth2 API
-4. **Deployment Script** - Bash script that executes the actual deployment
-5. **Slack Integration** (optional) - Sends notifications on deployment success/failure
+3. **Confluence Integration** - Monitors release readiness pages via REST API with Basic Auth
+4. **Azure DevOps Integration** - Triggers release pipeline (Definition ID: 302) to QA9
+5. **Deployment Verification** - Checks Azure DevOps API to verify deployment started
+6. **Email Notifications** - Sends deployment confirmations via Gmail SMTP
 
 ### Workflow Flow
 
@@ -34,9 +35,9 @@ This project provides a fully automated release deployment system using n8n that
                            │
                            ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│ 3. Check if Approved                                            │
-│    - Content contains "APPROVED"                                │
-│    - OR has label "release-approved"                            │
+│ 3. Check if Go VPC-ALL is Checked                               │
+│    - Detects checkbox with task-id 10                           │
+│    - Verifies status is "complete"                              │
 └──────────────┬────────────────────────┬─────────────────────────┘
                │ Yes                    │ No
                ▼                        ▼
@@ -56,18 +57,18 @@ This project provides a fully automated release deployment system using n8n that
                ▼                        ▼
 ┌──────────────────────────┐    ┌─────────────────────┐
 │ 6. Trigger Deployment    │    │ Log Error           │
-│    - API call            │    │ Update Confluence   │
-│    - Execute script      │    │ Notify Slack        │
+│    - Azure DevOps API    │    │                     │
+│    - Def ID: 302 → QA9   │    │                     │
 └──────────┬───────────────┘    └─────────────────────┘
            │
            ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│ 7. Update Confluence Page (Status: DEPLOYED)                    │
+│ 7. Verify Deployment Started (Check Azure DevOps status)        │
 └──────────────────────────┬──────────────────────────────────────┘
                            │
                            ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│ 8. Notify Slack (Success/Failure)                               │
+│ 8. Send Email Notification (Deployment details + Azure link)    │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -79,7 +80,7 @@ This project provides a fully automated release deployment system using n8n that
 
 - Docker Desktop installed and running
 - Confluence Cloud account with admin access
-- (Optional) Slack workspace for notifications
+- Gmail account for email notifications (with app password)
 
 ### Installation Steps
 

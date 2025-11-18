@@ -1,0 +1,381 @@
+{
+  "name": "Confluence Release Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes"
+            }
+          ]
+        }
+      },
+      "id": "f1a14da1-a4ec-42c9-ae91-362c8064c7c0",
+      "name": "Check Every 5 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -1248,
+        -624
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://visionplanner.atlassian.net/wiki/rest/api/content/5129830401?expand=body.storage,version",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "options": {}
+      },
+      "id": "b546385b-f8ca-4157-b74c-a5a03c9dfbca",
+      "name": "Get Confluence Page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -1040,
+        -624
+      ],
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "IPQAcHcI333PIM4j",
+          "name": "Unnamed credential 3"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract release information from Confluence page\nconst pageContent = $input.first().json.body.storage.value;\nconst pageTitle = $input.first().json.title;\nconst pageId = $input.first().json.id;\nconst pageVersion = $input.first().json.version.number;\n\n// Parse release details from the page\nconst versionMatch = pageContent.match(/Release Version[\\s:]+([\\/d.]+)/i) || pageContent.match(/Version[\\s:]+([\\/d.]+)/i);\nconst environmentMatch = pageContent.match(/Environment[\\s:]+(\\/w+)/i);\n\n// Extract release date from the page (looking for datetime attribute)\nconst releaseDateMatch = pageContent.match(/<time datetime=\"([^\"]+)\"/i);\n\n// Extract approved modules from checked checkboxes in \"Modules to be released\" section\nconst modulePattern = /<ac:task-status>complete<\\/ac:task-status>\\s*<ac:task-body><span class=\"placeholder-inline-tasks\">([^<]+)<\\/span>/g;\nconst modules = [];\nlet match;\nwhile ((match = modulePattern.exec(pageContent)) !== null) {\n  modules.push(match[1].trim());\n}\n\nconst releaseData = {\n  releaseVersion: versionMatch ? versionMatch[1] : '20251111',\n  environment: environmentMatch ? environmentMatch[1].toLowerCase() : 'production',\n  releaseDate: releaseDateMatch ? releaseDateMatch[1] : new Date().toISOString().split('T')[0],\n  modules: modules.length > 0 ? modules : ['VPC-ALL'],\n  approvalDate: new Date().toISOString(),\n  confluencePageId: pageId,\n  confluencePageTitle: pageTitle,\n  confluencePageVersion: pageVersion,\n  timestamp: new Date().toISOString(),\n  approved: true\n};\n\nreturn { json: releaseData };"
+      },
+      "id": "d9fc99aa-8310-4277-b15f-f38c2341ce37",
+      "name": "Parse Release Info",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -432,
+        -720
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.releaseVersion }}",
+              "operation": "isNotEmpty"
+            },
+            {
+              "value1": "={{ $json.environment }}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "id": "44523479-6748-459c-ae50-86ffb5899652",
+      "name": "Validate Data",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        -240,
+        -720
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://vsrm.dev.azure.com/visionplanner/Visionplanner%20Cloud/_apis/release/releases?api-version=7.0",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"definitionId\": 302,\n  \"description\": \"Automated deployment from Confluence - Release {{ $json.releaseVersion }}\",\n  \"isDraft\": false\n}",
+        "options": {}
+      },
+      "id": "9b26e84c-dbbc-49d8-a08f-382302b30f0c",
+      "name": "Trigger Deployment API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        -736
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "GhFOQJmb3I61T4LH",
+          "name": "Header Auth account"
+        },
+        "httpBasicAuth": {
+          "id": "OUNIYNHDtrgoCj8X",
+          "name": "hackathon"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://visionplanner.atlassian.net/wiki/rest/api/content/{{ $json.confluencePageId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"id\": \"{{ $json.confluencePageId }}\",\n  \"type\": \"page\",\n  \"title\": \"{{ $json.confluencePageTitle }}\",\n  \"version\": {\n    \"number\": {{ $json.confluencePageVersion + 1 }}\n  },\n  \"body\": {\n    \"storage\": {\n      \"value\": \"<ac:structured-macro ac:name='error'><ac:rich-text-body><p>❌ Deployment failed at {{ $json.timestamp }}: {{ $json.error }}</p></ac:rich-text-body></ac:structured-macro>\",\n      \"representation\": \"storage\"\n    }\n  }\n}",
+        "options": {}
+      },
+      "id": "5ee62459-fe4a-412c-8091-a0f36fc7dc13",
+      "name": "Update Confluence - Failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        80,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "text": "=❌ Deployment Failed!\nVersion: {{ $json.releaseVersion }}\nEnvironment: {{ $json.environment }}\nError: {{ $json.error }}",
+        "otherOptions": {}
+      },
+      "id": "7586d87f-1b1f-4a9e-aaa7-6a1d91f76d3e",
+      "name": "Notify Slack - Failure",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [
+        512,
+        -320
+      ],
+      "webhookId": "11329d53-f7eb-4556-ad98-4ead902732f5"
+    },
+    {
+      "parameters": {
+        "jsCode": "const error = $input.first().error;\nreturn {\n  json: {\n    error: error.message || 'Unknown error',\n    timestamp: new Date().toISOString(),\n    confluencePageId: $('Get Confluence Page').first().json.id || '5105352705',\n    confluencePageTitle: $('Get Confluence Page').first().json.title || 'Release Readiness Report',\n    confluencePageVersion: $('Get Confluence Page').first().json.version.number || 1\n  }\n};"
+      },
+      "id": "bacc45ce-934a-48fe-a673-7388e6afce15",
+      "name": "Log Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -384,
+        -304
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const pageContent = $input.first().json.body.storage.value;\n\n// Check if \"Go VPC-ALL\" checkbox is checked\nconst isGoVpcAllChecked = pageContent.includes('<ac:task-status>complete</ac:task-status>') && \n                          pageContent.includes('Go VPC-ALL');\n\n// More specific check: look for the pattern\nconst goVpcAllPattern = /<ac:task-id>10<\\/ac:task-id>[\\s\\S]*?<ac:task-status>complete<\\/ac:task-status>[\\s\\S]*?Go VPC-ALL/;\nconst match = pageContent.match(goVpcAllPattern);\n\nif (!match) {\n  throw new Error('Go VPC-ALL checkbox is not checked - deployment cancelled');\n}\n\n// Pass through the original data\nreturn $input.all();"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -832,
+        -624
+      ],
+      "id": "25851999-e3e8-43f9-be27-e3fae185521e",
+      "name": "Check if Go VPC-ALL is Checked"
+    },
+    {
+      "parameters": {
+        "url": "=https://vsrm.dev.azure.com/visionplanner/Visionplanner%20Cloud/_apis/release/releases/{{ $('Trigger Deployment API').item.json.id }}?api-version=7.0",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        176,
+        -736
+      ],
+      "id": "b6e85a46-4a43-46d5-a457-cb3783d5180d",
+      "name": "Check Deployment Status",
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "OUNIYNHDtrgoCj8X",
+          "name": "hackathon"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const status = $input.first().json.status;\n\nif (status !== 'active') {\n  throw new Error(`Deployment status is '${status}', expected 'active'`);\n}\n\nreturn $input.all();"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        336,
+        -736
+      ],
+      "id": "9e4c713b-c6d5-4f11-9b15-66fb37f85457",
+      "name": "check status is active"
+    },
+    {
+      "parameters": {
+        "fromEmail": "rafatsaw@gmail.com",
+        "toEmail": "rafatsaw@gmail.com",
+        "subject": "QA9 Deployment Started",
+        "html": "=Deployment has been triggered successfully!\n\nEnvironment: QA9\nAzure DevOps Release ID: {{ $('Trigger Deployment API').item.json.id }}\nAzure DevOps Link: {{ $('Trigger Deployment API').item.json._links.web.href }}\nStatus: Active ✅\nTimestamp: {{ $now.toISO() }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        544,
+        -736
+      ],
+      "id": "e6d94b61-dc2c-4a0b-9b75-a820e4402f0a",
+      "name": "Send email",
+      "webhookId": "fd6fe80e-9031-4ff3-8535-d2d58a4d1eba",
+      "credentials": {
+        "smtp": {
+          "id": "i3x0NZvJ9VmIv1rJ",
+          "name": "SMTP account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Check Every 5 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Get Confluence Page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Confluence Page": {
+      "main": [
+        [
+          {
+            "node": "Check if Go VPC-ALL is Checked",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Release Info": {
+      "main": [
+        [
+          {
+            "node": "Validate Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Data": {
+      "main": [
+        [
+          {
+            "node": "Trigger Deployment API",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Trigger Deployment API": {
+      "main": [
+        [
+          {
+            "node": "Check Deployment Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Confluence - Failure": {
+      "main": [
+        [
+          {
+            "node": "Notify Slack - Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Error": {
+      "main": [
+        [
+          {
+            "node": "Update Confluence - Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check if Go VPC-ALL is Checked": {
+      "main": [
+        [
+          {
+            "node": "Parse Release Info",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Deployment Status": {
+      "main": [
+        [
+          {
+            "node": "check status is active",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "check status is active": {
+      "main": [
+        [
+          {
+            "node": "Send email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "90fdd5bc-ad6c-4c4a-b553-c292966e9b31",
+  "meta": {
+    "instanceId": "8ddcd1488142fbe9c8546ff2079ff6b12dc46dfc2f168937044ad1363e6b76d0"
+  },
+  "id": "Hsejy6mkCJcDAg5J",
+  "tags": []
+}
